@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,48 +16,70 @@
 <body>
 <video id="video" playsinline muted autoplay></video>
 
-<main id="viewfinder">
-  <canvas id="canvas"></canvas>
-  <div id="flash"></div>
-  <div id="zoomBadge" hidden>1.0×</div>
-</main>
+<div id="app">
+  <section id="stage">
+    <div id="frame">
+      <canvas id="canvas" aria-label="Viewfinder"></canvas>
+      <div id="grid" hidden></div>
+      <div id="focusRing" hidden></div>
+      <div id="flash"></div>
+      <div id="zoomBadge" hidden>1.0×</div>
+      <div id="zoomBar">
+        <div id="zoomPresets" role="group" aria-label="Zoom presets"></div>
+        <input id="zoomSlider" type="range" min="1" max="8" step="0.01" value="1" aria-label="Zoom">
+      </div>
+    </div>
 
-<header id="topbar">
-  <button id="torchBtn" class="round" hidden aria-label="Flashlight">⚡︎</button>
-  <span></span>
-  <button id="gridBtn" class="round" aria-label="Grid">#</button>
-</header>
+    <header id="topbar">
+      <button id="torchBtn" class="icon" hidden aria-label="Flashlight" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></button>
+      <button id="expBtn" class="icon" aria-label="Exposure" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" fill="none"/></svg></button>
+      <button id="gridBtn" class="icon" aria-label="Grid" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg></button>
+    </header>
+    <div id="expBar" hidden>
+      <span>−</span><input id="expSlider" type="range" min="-2" max="2" step="0.1" value="0" aria-label="Exposure"><span>+</span>
+      <button id="expReset" aria-label="Reset exposure">0</button>
+    </div>
+    <div id="toast" hidden><button id="toastSave">Save to Photos</button></div>
+  </section>
 
-<div id="grid" hidden></div>
-
-<section id="zoomBar">
-  <div id="zoomPresets"></div>
-  <input id="zoomSlider" type="range" min="1" max="8" step="0.01" value="1" aria-label="Zoom">
-</section>
-
-<footer id="controls">
-  <button id="thumb" aria-label="Last photo"><img id="thumbImg" alt=""></button>
-  <button id="shutter" aria-label="Take photo"><span></span></button>
-  <button id="flipBtn" class="round big" aria-label="Switch camera">⟲</button>
-</footer>
+  <footer id="controls">
+    <button id="thumb" aria-label="Photos"><img id="thumbImg" alt=""><span id="count"></span></button>
+    <button id="shutter" aria-label="Take photo"><span></span></button>
+    <button id="flipBtn" class="icon big" aria-label="Switch camera">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></svg></button>
+  </footer>
+</div>
 
 <div id="startScreen">
   <div>
-    <div class="logo">◉</div>
+    <img src="icon.svg" alt="" width="88" height="88">
     <h1>Camera</h1>
     <button id="startBtn">Open camera</button>
-    <p id="err"></p>
+    <p id="err" role="alert"></p>
   </div>
 </div>
 
-<div id="preview" hidden>
-  <img id="previewImg" alt="Photo">
+<div id="gallery" hidden>
+  <div class="ghead">
+    <button id="closeGallery">Done</button>
+    <span id="gCount"></span>
+    <button id="deletePhoto" class="danger">Delete</button>
+  </div>
+  <div id="gView">
+    <button id="gPrev" class="nav" aria-label="Previous">‹</button>
+    <img id="gImg" alt="Photo">
+    <button id="gNext" class="nav" aria-label="Next">›</button>
+  </div>
   <div class="row">
-    <button id="closePreview">Close</button>
+    <button id="saveAll">Save all</button>
     <button id="savePhoto" class="primary">Save to Photos</button>
   </div>
 </div>
 
+<script src="effects.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
