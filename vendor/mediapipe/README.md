@@ -1,0 +1,1 @@
+Copied unmodified from @mediapipe/tasks-vision 0.10.14 (Apache License 2.0, https://github.com/google-ai-edge/mediapipe) and the EfficientDet-Lite0 object detector model from Google's MediaPipe model store. Hosted here so the app never contacts other servers.

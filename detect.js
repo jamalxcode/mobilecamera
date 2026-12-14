@@ -1,11 +1,11 @@
 // Live labels for people, cars and other everyday objects.
 // Uses Google's MediaPipe object detector (EfficientDet-Lite0, 80 kinds of object), which runs
-// entirely on the phone: camera frames are never uploaded. The model (~5 MB) downloads the first
-// time labels are turned on.
+// entirely on the phone: camera frames are never uploaded. The library and model are hosted in this
+// repo (vendor/mediapipe), so the app never contacts any other server either.
 // It says *what* something is ("person", "car", "dog"), never *who* a person is.
 
-const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-const MODEL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
+const MP = new URL('vendor/mediapipe', location.href).href;   // @mediapipe/tasks-vision 0.10.14
+const MODEL = MP + '/efficientdet_lite0.tflite';
 
 const detect = {
   on: false, detector: null, loading: null, timer: null, last: [],
@@ -35,7 +35,7 @@ async function setDetect(on) {
     try { detect.detector = await (detect.loading ??= loadDetector()); }
     catch (e) {
       detect.loading = null; detect.on = false; $('detectBtn').setAttribute('aria-pressed', 'false');
-      return showMsg('Could not load object labels (needs internet the first time): ' + (e.message || e), 6000);
+      return showMsg('Could not load object labels : ' + (e.message || e), 6000);
     }
     $('msg').hidden = true;
     if (!detect.on) return;
