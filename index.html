@@ -21,6 +21,7 @@
     <div id="frame">
       <canvas id="canvas" aria-label="Viewfinder"></canvas>
       <div id="grid" hidden></div>
+      <canvas id="boxes" role="img" aria-label="Object labels"></canvas>
       <div id="focusRing" hidden></div>
       <div id="flash"></div>
       <div id="zoomBadge" hidden>1.0×</div>
@@ -36,6 +37,8 @@
         <svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></button>
       <button id="expBtn" class="icon" aria-label="Exposure" aria-pressed="false">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" fill="none"/></svg></button>
+      <button id="detectBtn" class="icon" aria-label="Label people and objects" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="10" r="3"/><path d="M7 18c1-2.5 3-3.5 5-3.5s4 1 5 3.5"/></svg></button>
       <button id="gridBtn" class="icon" aria-label="Grid" aria-pressed="false">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg></button>
     </header>
@@ -91,6 +94,7 @@
 
 <script src="effects.js"></script>
 <script src="app.js"></script>
+<script src="detect.js"></script>
 <script>if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');</script>
 </body>
 </html>
