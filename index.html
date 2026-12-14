@@ -24,6 +24,7 @@
       <div id="focusRing" hidden></div>
       <div id="flash"></div>
       <div id="zoomBadge" hidden>1.0×</div>
+      <div id="recTime" hidden>● 00:00</div>
       <div id="zoomBar">
         <div id="zoomPresets" role="group" aria-label="Zoom presets"></div>
         <input id="zoomSlider" type="range" min="1" max="8" step="0.01" value="1" aria-label="Zoom">
@@ -39,15 +40,22 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg></button>
     </header>
     <div id="expBar" hidden>
-      <span>−</span><input id="expSlider" type="range" min="-2" max="2" step="0.1" value="0" aria-label="Exposure"><span>+</span>
+      <span>−</span><input id="expSlider" type="range" min="-2" max="2" step="0.1" value="0" aria-label="Exposure"><span>+</span><output id="expVal">0.0</output>
       <button id="expReset" aria-label="Reset exposure">0</button>
     </div>
     <div id="toast" hidden><button id="toastSave">Save to Photos</button></div>
+    <div id="msg" role="status" hidden></div>
   </section>
 
   <footer id="controls">
     <button id="thumb" aria-label="Photos"><img id="thumbImg" alt=""><span id="count"></span></button>
+    <div id="shutterCol">
+    <div id="modes" role="tablist" aria-label="Mode">
+      <button id="modePhoto" role="tab" aria-selected="true">PHOTO</button>
+      <button id="modeVideo" role="tab" aria-selected="false">VIDEO</button>
+    </div>
     <button id="shutter" aria-label="Take photo"><span></span></button>
+  </div>
     <button id="flipBtn" class="icon big" aria-label="Switch camera">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></svg></button>
   </footer>
@@ -71,8 +79,10 @@
   <div id="gView">
     <button id="gPrev" class="nav" aria-label="Previous">‹</button>
     <img id="gImg" alt="Photo">
+    <video id="gVid" controls playsinline hidden></video>
     <button id="gNext" class="nav" aria-label="Next">›</button>
   </div>
+  <p id="tip" hidden>Safari may clear photos kept here if you don't open this page for about a week. Save them to Photos, or add this page to your Home Screen (Share → Add to Home Screen) to keep them.</p>
   <div class="row">
     <button id="saveAll">Save all</button>
     <button id="savePhoto" class="primary">Save to Photos</button>
@@ -81,5 +91,6 @@
 
 <script src="effects.js"></script>
 <script src="app.js"></script>
+<script>if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');</script>
 </body>
 </html>

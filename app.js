@@ -3,16 +3,19 @@
 // frame is exactly what you get, and effects (effects.js) apply to both.
 const $ = id => document.getElementById(id);
 const video = $('video');
+let recorder = null, recTick = null, mic = null;   // video recording state
 
 const state = {
   started: false,
   facing: 'environment',
   stream: null, track: null, imageCapture: null,
-  zoom: 1, hwZoom: null, maxZoom: 8,
+  zoom: 1, hwZoom: null, minZoom: 1, maxZoom: 8,
+  lenses: [], lens: null,   // back lenses the browser lists separately (iPhone: ultra wide, wide, telephoto)
   hwExposure: null, ev: 0,
   torch: false,
   photos: [],        // {id, blob, url, saved}
   gIndex: 0,
+  mode: 'photo',
 };
 
 // ======================= WebGL renderer =======================
@@ -49,7 +52,8 @@ class Renderer {
       gl.texParameteri(gl.TEXTURE_2D, k, val);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     this.maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
-    this.setEffect(window.EFFECTS?.[window.CURRENT_EFFECT] || '');
+    try { this.setEffect(window.EFFECTS?.[window.CURRENT_EFFECT] || ''); }
+    catch (e) { console.error(e); window.CURRENT_EFFECT = 'none'; this.setEffect(''); }
   }
   setEffect(src) {
     const gl = this.gl;
@@ -96,16 +100,27 @@ let view, shot;           // viewfinder renderer, photo renderer
 const shotCanvas = document.createElement('canvas');
 
 window.setEffect = name => {   // call from your own buttons later
-  if (!(name in window.EFFECTS)) throw new Error('No effect called ' + name);
-  window.CURRENT_EFFECT = name;
-  view?.setEffect(window.EFFECTS[name]);
-  shot?.setEffect(window.EFFECTS[name]);
+  try {
+    if (!(name in window.EFFECTS)) throw new Error('there is no effect called "' + name + '"');
+    view?.setEffect(window.EFFECTS[name]);
+    shot?.setEffect(window.EFFECTS[name]);
+    window.CURRENT_EFFECT = name;
+    return true;
+  } catch (e) {
+    // A typo in an effect shouldn't break the camera: say what went wrong and go back to no effect.
+    console.error(e);
+    showMsg('Effect "' + name + '" failed: ' + String(e.message || e).split('\n')[0], 6000);
+    view?.setEffect(''); shot?.setEffect('');
+    window.CURRENT_EFFECT = 'none';
+    return false;
+  }
 };
 
 // ======================= Frame layout (3:4 portrait, 4:3 landscape) =======================
 const frame = $('frame');
 function frameAspect() { return innerWidth > innerHeight ? 4 / 3 : 3 / 4; }
 function layout() {
+  if (recorder) return;   // the frame stays put while recording
   const stage = $('stage').getBoundingClientRect(), A = frameAspect();
   let w = stage.width, h = w / A;
   if (h > stage.height) { h = stage.height; w = h * A; }
@@ -119,11 +134,18 @@ screen.orientation?.addEventListener?.('change', () => setTimeout(layout, 50));
 // ======================= Camera lifecycle =======================
 async function startCamera() {
   stopCamera();
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: false,
-    // 4:3 matches the photo frame, so no resolution is thrown away by cropping.
-    video: { facingMode: { ideal: state.facing }, width: { ideal: 1920 }, height: { ideal: 1440 }, aspectRatio: { ideal: 4 / 3 } },
-  });
+  // 4:3 matches the photo frame, so no resolution is thrown away by cropping.
+  const size = { width: { ideal: 1920 }, height: { ideal: 1440 }, aspectRatio: { ideal: 4 / 3 } };
+  const useLens = state.facing === 'environment' && state.lens;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: useLens ? { deviceId: { exact: state.lens.id }, ...size } : { facingMode: { ideal: state.facing }, ...size } });
+  } catch (e) {
+    if (!useLens) throw e;
+    state.lens = null;            // that lens is gone or busy: fall back to the default camera
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: state.facing }, ...size } });
+  }
   state.stream = stream;
   state.track = stream.getVideoTracks()[0];
   state.track.addEventListener('ended', () => { if (!document.hidden && state.started) restart(); });
@@ -137,12 +159,15 @@ async function startCamera() {
   state.imageCapture = 'ImageCapture' in window ? new ImageCapture(state.track) : null;
   const caps = state.track.getCapabilities?.() || {};
   state.hwZoom = caps.zoom ? { min: caps.zoom.min, max: caps.zoom.max } : null;
+  state.minZoom = state.hwZoom && state.hwZoom.min < 1 ? state.hwZoom.min : 1;   // some Androids reach the ultra wide this way
   state.maxZoom = state.hwZoom ? Math.min(Math.max(state.hwZoom.max * 2, 4), 10) : 8;
+  if (!state.lenses.length) await findLenses();
   state.hwExposure = caps.exposureCompensation ? caps.exposureCompensation : null;
   state.canFocus = !!(caps.focusMode && caps.focusMode.some(m => m === 'single-shot' || m === 'manual'));
   $('torchBtn').hidden = !caps.torch;
   setPressed('torchBtn', state.torch = false);
 
+  $('zoomSlider').min = state.minZoom;
   $('zoomSlider').max = state.maxZoom;
   buildPresets();
   setZoom(state.zoom, false);
@@ -162,7 +187,7 @@ function restart() {
 // Phones stop a page's camera when you switch apps or lock the screen: stop cleanly, then reopen.
 document.addEventListener('visibilitychange', () => {
   if (!state.started) return;
-  if (document.hidden) stopCamera();
+  if (document.hidden) { stopRecording(); stopCamera(); }
   else if ($('gallery').hidden) restart();
 });
 addEventListener('pageshow', e => { if (e.persisted && state.started && $('gallery').hidden) restart(); });
@@ -184,31 +209,71 @@ function viewParams() {
 // Uses the camera's own zoom when the browser allows it (sharper), and crops beyond that.
 let hwZoomTimer;
 function setZoom(z, showBadge = true) {
-  z = Math.min(state.maxZoom, Math.max(1, z));
+  z = Math.min(state.maxZoom, Math.max(state.minZoom, z));
   state.zoom = z;
   $('zoomSlider').value = z;
-  document.querySelectorAll('#zoomPresets button').forEach(b => b.classList.toggle('on', Math.abs(+b.dataset.z - z) < 0.05));
-  if (showBadge) flashBadge(z);
+  markPresets();
+  if (showBadge) flashBadge();
   if (state.hwZoom && state.track) {
     const hz = Math.min(state.hwZoom.max, Math.max(state.hwZoom.min, z));
     clearTimeout(hwZoomTimer);
     hwZoomTimer = setTimeout(() => state.track?.applyConstraints({ advanced: [{ zoom: hz }] }).catch(() => { state.hwZoom = null; }), 16);
   }
 }
-function hwZoomApplied() { return state.hwZoom ? Math.min(state.zoom, state.hwZoom.max) : 1; }
+function hwZoomApplied() { return state.hwZoom ? Math.min(Math.max(state.zoom, state.hwZoom.min), state.hwZoom.max) : 1; }
 function digitalZoom() { return Math.max(1, state.zoom / hwZoomApplied()); }
+
+// ---------- Lenses ----------
+// iPhone Safari lists each back lens by name; switching to one is a real optical change.
+async function findLenses() {
+  try {
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.label);
+    const back = cams.filter(d => /back|rear|environment/i.test(d.label) && !/dual|triple/i.test(d.label));
+    const kind = l => /ultra/i.test(l) ? 'ultra' : /tele/i.test(l) ? 'tele' : 'wide';
+    const pick = k => back.find(d => kind(d.label) === k);
+    const wide = pick('wide'), ultra = pick('ultra'), tele = pick('tele');
+    if (wide && (ultra || tele))
+      state.lenses = [ultra && { id: ultra.deviceId, kind: 'ultra', factor: 0.5 },
+                      { id: wide.deviceId, kind: 'wide', factor: 1 },
+                      tele && { id: tele.deviceId, kind: 'tele', factor: null }].filter(Boolean);
+  } catch { /* no lens list: zoom still works */ }
+}
+const lensOf = k => state.lenses.find(l => l.kind === k);
+function currentKind() { return state.facing === 'environment' && state.lens ? state.lens.kind : 'wide'; }
+function useLens(kind, zoom = 1) {
+  const l = lensOf(kind);
+  if (currentKind() === kind || (!l && kind === 'wide')) return setZoom(zoom);
+  state.lens = l; state.zoom = zoom;
+  restart().then(flashBadge);
+}
+function zoomLabel() {
+  const k = currentKind(), z = state.zoom;
+  if (k === 'tele') return 'Tele ' + z.toFixed(1) + '×';
+  return (k === 'ultra' ? z * 0.5 : z).toFixed(1).replace(/\.0$/, '') + '×';
+}
+
+// Preset buttons: 0.5 (if there's a way to get there), 1, 2, 3, 5, Tele (if there is one).
+let presets = [];
 function buildPresets() {
   const box = $('zoomPresets'); box.innerHTML = '';
-  for (const z of [1, 2, 3, 5].filter(z => z <= state.maxZoom)) {
+  const back = state.facing === 'environment';
+  presets = [];
+  if (back && lensOf('ultra')) presets.push({ label: '.5', on: () => currentKind() === 'ultra' && state.zoom < 1.05, go: () => useLens('ultra') });
+  else if (state.minZoom < 0.95) { const m = state.minZoom; presets.push({ label: (+m.toFixed(1)) + '', on: () => Math.abs(state.zoom - m) < 0.05, go: () => setZoom(m) }); }
+  for (const z of [1, 2, 3, 5].filter(z => z <= state.maxZoom))
+    presets.push({ label: z + '×', on: () => currentKind() === 'wide' && Math.abs(state.zoom - z) < 0.05, go: () => useLens('wide', z) });
+  if (back && lensOf('tele')) presets.push({ label: 'T', aria: 'Telephoto lens', on: () => currentKind() === 'tele', go: () => useLens('tele') });
+  for (const p of presets) {
     const b = document.createElement('button');
-    b.dataset.z = z; b.textContent = z + '×'; b.setAttribute('aria-label', `Zoom ${z} times`);
-    b.onclick = () => setZoom(z);
-    box.append(b);
+    b.textContent = p.label; b.setAttribute('aria-label', p.aria || `Zoom ${p.label}`);
+    b.onclick = p.go; p.el = b; box.append(b);
   }
+  markPresets();
 }
+function markPresets() { for (const p of presets) p.el.classList.toggle('on', p.on()); }
 let badgeTimer;
-function flashBadge(z) {
-  const b = $('zoomBadge'); b.textContent = z.toFixed(1) + '×'; b.hidden = false;
+function flashBadge() {
+  const b = $('zoomBadge'); b.textContent = zoomLabel(); b.hidden = false;
   clearTimeout(badgeTimer); badgeTimer = setTimeout(() => b.hidden = true, 800);
 }
 $('zoomSlider').oninput = e => setZoom(+e.target.value);
@@ -249,6 +314,7 @@ const clamp01 = n => Math.min(1, Math.max(0, n));
 // Uses the camera's exposure compensation where available, otherwise brightens/darkens in the renderer.
 function setExposure(ev) {
   state.ev = ev; $('expSlider').value = ev;
+  $('expVal').textContent = (ev > 0 ? '+' : '') + ev.toFixed(1);
   if (state.hwExposure && state.track) {
     const { min, max } = state.hwExposure;
     state.track.applyConstraints({ advanced: [{ exposureCompensation: Math.min(max, Math.max(min, ev)) }] })
@@ -264,21 +330,49 @@ async function grabSource() {
   // Full-resolution photo where the browser supports it (Chrome on Android); otherwise the video frame.
   if (state.imageCapture) {
     try {
+      const preview = snapshot(video, video.videoWidth, video.videoHeight, 0);   // what the viewfinder showed at the tap
       const blob = await state.imageCapture.takePhoto();
       let bmp = await createImageBitmap(blob);
-      // If the photo's orientation doesn't match the preview, don't guess: use the video frame.
-      if ((bmp.width > bmp.height) === (video.videoWidth > video.videoHeight)) {
-        const max = shot.maxSize;
-        if (bmp.width > max || bmp.height > max) {
-          const s = max / Math.max(bmp.width, bmp.height);
-          bmp.close(); bmp = await createImageBitmap(blob, { resizeWidth: Math.floor(bmp.width * s), resizeHeight: Math.floor(bmp.height * s) });
-        }
-        return { src: bmp, w: bmp.width, h: bmp.height, hwZoomed: true };
+      const max = shot.maxSize;
+      if (bmp.width > max || bmp.height > max) {
+        const s = max / Math.max(bmp.width, bmp.height);
+        const [w, h] = [bmp.width, bmp.height]; bmp.close();
+        bmp = await createImageBitmap(blob, { resizeWidth: Math.floor(w * s), resizeHeight: Math.floor(h * s) });
       }
-      bmp.close();
-    } catch { /* fall back */ }
+      // Some phones return the photo sideways. Work out the turn by comparing it with the preview.
+      let deg = 0;
+      if ((bmp.width > bmp.height) !== (video.videoWidth > video.videoHeight)) {
+        const cw = similarity(preview, snapshot(bmp, bmp.width, bmp.height, 90));
+        const ccw = similarity(preview, snapshot(bmp, bmp.width, bmp.height, -90));
+        deg = cw <= ccw ? 90 : -90;
+      }
+      // WebGL ignores its flip setting for ImageBitmaps, so hand it a canvas.
+      const c = rotate(bmp, deg); bmp.close();
+      return { src: c, w: c.width, h: c.height };
+    } catch (e) {
+      console.warn('Full-resolution capture failed, using the video frame', e);
+    }
   }
-  return { src: video, w: video.videoWidth, h: video.videoHeight, hwZoomed: true };
+  return { src: video, w: video.videoWidth, h: video.videoHeight };
+}
+// Tiny greyscale thumbnail of an image, optionally turned 90° either way, for comparing.
+function snapshot(src, w, h, deg) {
+  const N = 32, c = document.createElement('canvas'); c.width = c.height = N;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.translate(N / 2, N / 2); x.rotate(deg * Math.PI / 180);
+  x.drawImage(src, 0, 0, w, h, -N / 2, -N / 2, N, N);
+  const d = x.getImageData(0, 0, N, N).data, g = new Float32Array(N * N);
+  for (let i = 0; i < g.length; i++) g[i] = d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2];
+  return g;
+}
+const similarity = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0);   // lower = more alike
+function rotate(bmp, deg) {
+  const c = document.createElement('canvas');
+  [c.width, c.height] = deg ? [bmp.height, bmp.width] : [bmp.width, bmp.height];
+  const x = c.getContext('2d');
+  x.translate(c.width / 2, c.height / 2); x.rotate(deg * Math.PI / 180);
+  x.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+  return c;
 }
 let busy = false;
 async function takePhoto() {
@@ -297,7 +391,7 @@ async function takePhoto() {
     shotCanvas.width = W; shotCanvas.height = H;
     shot.draw(src, w, h, p);
     const blob = await new Promise(res => shotCanvas.toBlob(res, 'image/jpeg', 0.95));
-    if (src !== video) src.close?.();
+    if (src !== video) src.width = src.height = 0;   // free the big canvas now
     await addPhoto(blob);
     showToast();
   } catch (e) {
@@ -306,11 +400,11 @@ async function takePhoto() {
     busy = false; $('shutter').classList.remove('busy');
   }
 }
-$('shutter').onclick = takePhoto;
+$('shutter').onclick = () => state.mode === 'video' ? (recorder ? stopRecording() : startRecording()) : takePhoto();
 // Space/Enter as a shutter on desktop, but not when a button or slider has focus.
 document.addEventListener('keydown', e => {
   if (e.target.closest?.('button, input, select, textarea') || !$('gallery').hidden || !state.started) return;
-  if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); takePhoto(); }
+  if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); $('shutter').click(); }
 });
 
 // ======================= Photo roll (kept on the device in IndexedDB until you delete it) =======================
@@ -334,37 +428,42 @@ const db = (() => {
 async function loadPhotos() {
   try {
     const rows = (await db.all()).sort((a, b) => a.id - b.id);
-    state.photos = rows.map(r => ({ ...r, url: URL.createObjectURL(r.blob) }));
+    state.photos = rows.map(withUrls);
   } catch { state.photos = []; }
   updateThumb();
 }
-async function addPhoto(blob) {
-  const photo = { id: Date.now(), blob, saved: false };
+async function addPhoto(blob, type = 'photo', poster = null) {
+  const photo = { id: Date.now(), blob, type, poster, saved: false };
   try { await db.put(photo); } catch { /* private mode: keep in memory only */ }
-  state.photos.push({ ...photo, url: URL.createObjectURL(blob) });
+  state.photos.push(withUrls(photo));
   updateThumb();
 }
+function withUrls(r) {
+  return { type: 'photo', ...r, url: URL.createObjectURL(r.blob), posterUrl: r.poster ? URL.createObjectURL(r.poster) : null };
+}
+const record = p => ({ id: p.id, blob: p.blob, type: p.type, poster: p.poster, saved: p.saved });
 async function deletePhoto(i) {
   const [p] = state.photos.splice(i, 1);
   if (!p) return;
-  URL.revokeObjectURL(p.url);
+  URL.revokeObjectURL(p.url); if (p.posterUrl) URL.revokeObjectURL(p.posterUrl);
   db.del(p.id).catch(() => {});
   updateThumb();
 }
 function updateThumb() {
   const last = state.photos.at(-1), img = $('thumbImg');
-  if (last) img.src = last.url; else img.removeAttribute('src');
+  if (last) img.src = last.type === 'video' ? (last.posterUrl || '') : last.url; else img.removeAttribute('src');
   $('count').textContent = state.photos.length > 1 ? state.photos.length : '';
 }
 
 function fileName(p) {
   const d = new Date(p.id), z = n => String(n).padStart(2, '0');
-  return `IMG_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.jpg`;
+  const ext = p.type === 'video' ? (p.blob.type.includes('mp4') ? 'mp4' : 'webm') : 'jpg';
+  return `${p.type === 'video' ? 'VID' : 'IMG'}_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.${ext}`;
 }
 // iPhone: share sheet → "Save Image(s)". Android: share sheet → Photos / Gallery. Elsewhere: download.
 async function savePhotos(list) {
   if (!list.length) return;
-  const files = list.map(p => new File([p.blob], fileName(p), { type: 'image/jpeg' }));
+  const files = list.map(p => new File([p.blob], fileName(p), { type: p.blob.type || 'image/jpeg' }));
   if (navigator.canShare?.({ files })) {
     try { await navigator.share({ files }); markSaved(list); return; }
     catch (e) { if (e.name === 'AbortError') return; }
@@ -375,7 +474,7 @@ async function savePhotos(list) {
   markSaved(list);
 }
 function markSaved(list) {
-  for (const p of list) { p.saved = true; db.put({ id: p.id, blob: p.blob, saved: true }).catch(() => {}); }
+  for (const p of list) { p.saved = true; db.put(record(p)).catch(() => {}); }
   if (!$('gallery').hidden) showGallery();
 }
 
@@ -396,6 +495,7 @@ function openGallery() {
   showGallery();
 }
 function closeGallery() {
+  $('gVid').pause();
   $('gallery').hidden = true;
   if (state.started) { if (state.stream) startLoop(); else restart(); }
 }
@@ -403,8 +503,13 @@ function showGallery() {
   const n = state.photos.length;
   if (!n) return closeGallery();
   state.gIndex = Math.min(state.gIndex, n - 1);
-  const p = state.photos[state.gIndex];
-  $('gImg').src = p.url;
+  const p = state.photos[state.gIndex], isVid = p.type === 'video', vid = $('gVid');
+  vid.pause();
+  $('gImg').hidden = isVid; vid.hidden = !isVid;
+  if (isVid) { if (vid.dataset.id != p.id) { vid.src = p.url; vid.poster = p.posterUrl || ''; vid.dataset.id = p.id; } }
+  else $('gImg').src = p.url;
+  $('savePhoto').textContent = isVid ? 'Save video' : 'Save to Photos';
+  $('tip').hidden = !needsHomeScreenTip();
   $('gCount').textContent = `${state.gIndex + 1} of ${n}${p.saved ? ' · saved' : ''}`;
   $('gPrev').hidden = state.gIndex === 0;
   $('gNext').hidden = state.gIndex === n - 1;
@@ -417,7 +522,7 @@ $('gPrev').onclick = () => { state.gIndex--; showGallery(); };
 $('gNext').onclick = () => { state.gIndex++; showGallery(); };
 $('savePhoto').onclick = () => savePhotos([state.photos[state.gIndex]]);
 $('saveAll').onclick = () => { const u = state.photos.filter(x => !x.saved); savePhotos(u.length ? u : state.photos); };
-$('deletePhoto').onclick = () => { if (confirm('Delete this photo from the camera roll here?')) { deletePhoto(state.gIndex); showGallery(); } };
+$('deletePhoto').onclick = () => { if (confirm('Delete this from the camera roll here? Copies already saved to Photos stay.')) { deletePhoto(state.gIndex); showGallery(); } };
 // Swipe between photos
 let sx0 = null;
 $('gView').addEventListener('touchstart', e => { sx0 = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
@@ -431,7 +536,7 @@ $('gView').addEventListener('touchend', e => {
 
 // ======================= Other controls =======================
 function setPressed(id, on) { $(id).setAttribute('aria-pressed', String(!!on)); }
-$('flipBtn').onclick = () => { state.facing = state.facing === 'user' ? 'environment' : 'user'; state.zoom = 1; restart(); };
+$('flipBtn').onclick = () => { if (recorder) return; state.facing = state.facing === 'user' ? 'environment' : 'user'; state.zoom = 1; restart(); };
 $('torchBtn').onclick = async () => {
   state.torch = !state.torch;
   try { await state.track.applyConstraints({ advanced: [{ torch: state.torch }] }); } catch { state.torch = false; }
@@ -446,7 +551,10 @@ function showError(e) {
   if (!document.body.contains($('startScreen'))) alert($('err').textContent);
 }
 
+let starting = false;
 $('startBtn').onclick = async () => {
+  if (starting || state.started) return;
+  starting = true;
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser has no camera access. Open the page over HTTPS in Safari or Chrome.');
     view ??= new Renderer(viewCanvas, false);
@@ -457,6 +565,102 @@ $('startBtn').onclick = async () => {
     $('startScreen').remove();
     navigator.storage?.persist?.();
   } catch (e) { showError(e); }
+  finally { starting = false; }
 };
 loadPhotos();
 layout();
+// If camera access was already allowed, skip the "Open camera" button.
+navigator.permissions?.query({ name: 'camera' })
+  .then(p => { if (p.state === 'granted' && !state.started) $('startBtn').click(); })
+  .catch(() => {});
+
+// ======================= Messages =======================
+let msgTimer;
+function showMsg(text, ms = 3000) {
+  const m = $('msg'); m.textContent = text; m.hidden = false;
+  clearTimeout(msgTimer); msgTimer = setTimeout(() => m.hidden = true, ms);
+}
+// Safari (not the Home Screen app) can clear site storage after ~7 days without a visit.
+function needsHomeScreenTip() {
+  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+  return ios && !standalone && state.photos.some(p => !p.saved);
+}
+
+// ======================= Modes & video =======================
+function setMode(m) {
+  if (recorder) return;
+  state.mode = m;
+  document.body.classList.toggle('video', m === 'video');
+  $('modePhoto').setAttribute('aria-selected', m === 'photo');
+  $('modeVideo').setAttribute('aria-selected', m === 'video');
+  $('shutter').setAttribute('aria-label', m === 'video' ? 'Start recording' : 'Take photo');
+}
+$('modePhoto').onclick = () => setMode('photo');
+$('modeVideo').onclick = () => setMode('video');
+// Swipe left/right on the frame to change mode, like the built-in camera.
+{
+  let x0 = null;
+  frame.addEventListener('touchstart', e => { x0 = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+  frame.addEventListener('touchend', e => {
+    if (x0 == null || pinched) return;
+    const dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (Math.abs(dx) > 60) setMode(dx < 0 ? 'video' : 'photo');
+  });
+}
+
+function pickMime() {
+  const types = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  return types.find(t => window.MediaRecorder?.isTypeSupported?.(t)) || '';
+}
+async function startRecording() {
+  if (recorder || !video.videoWidth) return;
+  if (!window.MediaRecorder || !viewCanvas.captureStream) return showMsg('This browser cannot record video.');
+  // Record at the camera's resolution (cropped to the frame), not the screen's.
+  const [cx, cy] = cropFraction(video.videoWidth, video.videoHeight, frameAspect());
+  let W = video.videoWidth * cx, H = video.videoHeight * cy;
+  const s = Math.min(1, 1440 / Math.max(W, H));
+  W = Math.round(W * s / 2) * 2; H = Math.round(H * s / 2) * 2;     // even sizes keep encoders happy
+  // Poster frame for the gallery thumbnail.
+  shotCanvas.width = W; shotCanvas.height = H;
+  shot.draw(video, video.videoWidth, video.videoHeight, { ...viewParams(), mirror: false });
+  const poster = await new Promise(r => shotCanvas.toBlob(r, 'image/jpeg', 0.8));
+
+  const out = viewCanvas.captureStream(30);
+  try {
+    mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false } });
+    mic.getAudioTracks().forEach(t => out.addTrack(t));
+  } catch { showMsg('Recording without sound: the microphone is not allowed.'); }
+
+  const mimeType = pickMime();
+  let rec;
+  try { rec = new MediaRecorder(out, { ...(mimeType && { mimeType }), videoBitsPerSecond: 8_000_000 }); }
+  catch (e) { mic?.getTracks().forEach(t => t.stop()); mic = null; return showMsg('Could not start recording: ' + e.message); }
+  const chunks = [];
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  rec.onstop = async () => {
+    out.getTracks().forEach(t => { if (t.kind === 'video') t.stop(); });
+    mic?.getTracks().forEach(t => t.stop()); mic = null;
+    const blob = new Blob(chunks, { type: rec.mimeType || mimeType || 'video/webm' });
+    if (blob.size) { await addPhoto(blob, 'video', poster); showToast(); }
+  };
+  recorder = rec;
+  viewCanvas.width = W; viewCanvas.height = H;
+  rec.start(1000);
+  document.body.classList.add('recording');
+  $('modes').setAttribute('aria-disabled', 'true');
+  $('shutter').setAttribute('aria-label', 'Stop recording');
+  const t0 = Date.now(), rt = $('recTime'); rt.hidden = false;
+  const show = () => { const t = (Date.now() - t0) / 1000 | 0; rt.textContent = '● ' + String(t / 60 | 0).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
+  show(); recTick = setInterval(show, 500);
+}
+function stopRecording() {
+  if (!recorder) return;
+  const r = recorder; recorder = null;
+  if (r.state !== 'inactive') r.stop();
+  clearInterval(recTick); $('recTime').hidden = true;
+  document.body.classList.remove('recording');
+  $('modes').removeAttribute('aria-disabled');
+  $('shutter').setAttribute('aria-label', 'Start recording');
+  layout();
+}
