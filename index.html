@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="icon" href="icon.svg">
+<title>Camera</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+
+<main id="viewfinder">
+  <canvas id="canvas"></canvas>
+  <div id="flash"></div>
+  <div id="zoomBadge" hidden>1.0×</div>
+</main>
+
+<header id="topbar">
+  <button id="torchBtn" class="round" hidden aria-label="Flashlight">⚡︎</button>
+  <span></span>
+  <button id="gridBtn" class="round" aria-label="Grid">#</button>
+</header>
+
+<div id="grid" hidden></div>
+
+<section id="zoomBar">
+  <div id="zoomPresets"></div>
+  <input id="zoomSlider" type="range" min="1" max="8" step="0.01" value="1" aria-label="Zoom">
+</section>
+
+<footer id="controls">
+  <button id="thumb" aria-label="Last photo"><img id="thumbImg" alt=""></button>
+  <button id="shutter" aria-label="Take photo"><span></span></button>
+  <button id="flipBtn" class="round big" aria-label="Switch camera">⟲</button>
+</footer>
+
+<div id="startScreen">
+  <div>
+    <div class="logo">◉</div>
+    <h1>Camera</h1>
+    <button id="startBtn">Open camera</button>
+    <p id="err"></p>
+  </div>
+</div>
+
+<div id="preview" hidden>
+  <img id="previewImg" alt="Photo">
+  <div class="row">
+    <button id="closePreview">Close</button>
+    <button id="savePhoto" class="primary">Save to Photos</button>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

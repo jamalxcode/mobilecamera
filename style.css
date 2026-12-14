@@ -1,0 +1,53 @@
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
+  font-family: -apple-system, system-ui, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
+button { font: inherit; color: inherit; cursor: pointer; }
+video { display: none; }
+
+#viewfinder { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+#canvas { width: 100%; height: 100%; object-fit: cover; }
+#flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .25s; }
+#flash.on { opacity: .8; transition: none; }
+#zoomBadge { position: absolute; top: 45%; left: 50%; transform: translate(-50%,-50%); background: #0009;
+  padding: .4rem .9rem; border-radius: 1rem; font-weight: 600; font-size: 1.1rem; }
+
+#grid { position: fixed; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(to right, transparent calc(33.33% - .5px), #fff5 calc(33.33% - .5px), #fff5 calc(33.33% + .5px), transparent calc(33.33% + .5px),
+                              transparent calc(66.66% - .5px), #fff5 calc(66.66% - .5px), #fff5 calc(66.66% + .5px), transparent calc(66.66% + .5px)),
+    linear-gradient(to bottom, transparent calc(33.33% - .5px), #fff5 calc(33.33% - .5px), #fff5 calc(33.33% + .5px), transparent calc(33.33% + .5px),
+                               transparent calc(66.66% - .5px), #fff5 calc(66.66% - .5px), #fff5 calc(66.66% + .5px), transparent calc(66.66% + .5px)); }
+
+#topbar { position: fixed; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center;
+  padding: calc(10px + env(safe-area-inset-top)) 16px 10px; background: linear-gradient(#0008, transparent); }
+.round { width: 44px; height: 44px; border-radius: 50%; border: 0; background: #0006; font-size: 1.2rem; }
+.round.active { background: #ffd60a; color: #000; }
+.round.big { width: 52px; height: 52px; font-size: 1.6rem; }
+
+#zoomBar { position: fixed; left: 0; right: 0; bottom: calc(130px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; align-items: center; gap: 10px; }
+#zoomPresets { display: flex; gap: 8px; background: #0006; padding: 4px; border-radius: 22px; }
+#zoomPresets button { width: 38px; height: 38px; border-radius: 50%; border: 0; background: #0008; font-size: .8rem; font-weight: 600; }
+#zoomPresets button.on { color: #ffd60a; font-size: .9rem; }
+#zoomSlider { width: min(70vw, 320px); accent-color: #ffd60a; }
+
+#controls { position: fixed; left: 0; right: 0; bottom: 0; height: calc(120px + env(safe-area-inset-bottom));
+  padding: 0 32px env(safe-area-inset-bottom); display: flex; align-items: center; justify-content: space-between; background: #000a; }
+#shutter { width: 76px; height: 76px; border-radius: 50%; border: 4px solid #fff; background: transparent; padding: 4px; }
+#shutter span { display: block; width: 100%; height: 100%; border-radius: 50%; background: #fff; transition: transform .1s; }
+#shutter:active span { transform: scale(.88); }
+#thumb { width: 52px; height: 52px; border-radius: 10px; border: 2px solid #fff6; background: #222; padding: 0; overflow: hidden; }
+#thumb img { width: 100%; height: 100%; object-fit: cover; display: none; }
+
+#startScreen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; background: #000; z-index: 10; }
+#startScreen .logo { font-size: 4rem; }
+#startScreen h1 { font-weight: 600; margin: .3rem 0 1.5rem; }
+#startBtn { padding: 1rem 2.2rem; border-radius: 2rem; border: 0; background: #fff; color: #000; font-size: 1.1rem; font-weight: 600; }
+#err { color: #ff6b6b; max-width: 80vw; margin: 1rem auto; }
+
+#preview { position: fixed; inset: 0; z-index: 20; background: #000; display: flex; flex-direction: column; }
+#preview[hidden] { display: none; }
+#preview img { flex: 1; min-height: 0; object-fit: contain; width: 100%; }
+#preview .row { display: flex; gap: 12px; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+#preview .row button { flex: 1; padding: 1rem; border-radius: 14px; border: 0; background: #333; font-size: 1rem; font-weight: 600; }
+#preview .row .primary { background: #fff; color: #000; }
